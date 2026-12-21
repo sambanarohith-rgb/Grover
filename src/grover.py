@@ -47,6 +47,7 @@ def _append_mcz(qc: QuantumCircuit, n: int) -> None:
         return
     qc.h(target)
     qc.append(MCXGate(n - 1), list(range(n)))
+    qc.h(target)
 
 
 def grover_oracle(n: int, target: int) -> QuantumCircuit:
