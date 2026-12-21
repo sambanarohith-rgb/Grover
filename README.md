@@ -1,45 +1,76 @@
-# Grover-Project-Complete
+# Grover's Search Algorithm
 
-Stand-alone, production-quality GitHub repository for educational experiments with **Grover's search algorithm**.
+A small, reproducible Qiskit implementation of Grover search for one marked
+computational-basis state. The project separates circuit construction,
+analytical ideal probabilities, and sampled simulator results.
 
-This repository contains:
-- `src/` — production-ready Python modules (Qiskit compatible) with detailed docstrings and type hints.
-- `notebooks/` — interactive Jupyter notebooks explaining the algorithm, oracle design, and sample results.
-- `results/` — pre-generated sample outputs (PNG + CSV) for quick inspection (n=2..4 examples).
-- `report/` — uploaded Grover algorithm.docx (if provided) and a concise technical summary `docs/technical_summary.md`.
-- `tests/` — unit-style import tests and small behavior tests (mocks Qiskit when necessary).
-- `.github/workflows/ci.yml` — CI to run linting and tests on push/PR.
-- `git_push_repo.sh` — helper script to create & push repository to `sambanarohith-rgb/Grover-Project-Complete`.
+> **Scope:** This is an educational, small-qubit implementation. It is not a
+> claim of quantum advantage or production-scale search performance.
 
-## Goals and scope
+## Requirements
 
-This repo is intended for:
-- Demonstrating Grover's algorithm at small scale (n ≤ 6) — oracle + diffusion operators.
-- Showing how to convert logical oracles into gate-level Qiskit circuits (with fallbacks).
-- Offering reproducible sample data without Qiskit (pure-Python generator) and optional Qiskit-driven simulations.
+- Python 3.10+
+- Qiskit 1.x or newer
+- Qiskit Aer
+- NumPy, Matplotlib
 
-## Quick start (no Qiskit required)
+Install and test:
+
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
-python src/generate_results.py     # produces plots in results/
-jupyter notebook notebooks/Grover_Walkthrough.ipynb
+python -m pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest -q
 ```
 
-## Quick start (with Qiskit)
+## Run a simulator experiment
+
 ```bash
-pip install -r requirements.txt
-pip install qiskit qiskit-aer
-python -m src.run_grover --n 3 --target 5 --iterations 1 --shots 1024 --backend aer_simulator
+python -m src.run_grover --n 3 --target 5 --shots 4096
 ```
 
-## Technical summary (short)
-Grover's algorithm performs amplitude amplification to increase the probability of a marked state in an unstructured database. For a single marked item among N=2^n, it needs ~π/4 * sqrt(N) iterations. This implementation focuses on clarity, small-n gate-level circuits, and options for oracle construction (classical-table oracle, function-based oracle, and modular multi-controlled oracles using Qiskit mct).
+The runner uses Qiskit Aer, transpiles the circuit for the simulator, and writes
+sampled counts to `results/grover_counts.csv`. If `--iterations` is omitted,
+the usual first-peak iteration estimate is used.
 
-See `docs/technical_summary.md` and the notebook for full exposition and references.
+## Generate theoretical ideal probabilities
 
+```bash
+python -m src.generate_results --n 3 --target 5
+```
 
-## Decomposition tools
-- `src/decompose_oracle.py` — builds an ancilla-based oracle sequence and (if Qiskit installed) transpiles it to elementary gates.
-- `src/decompose_diffusion.py` — builds diffusion sequence and (if Qiskit installed) transpiles it.
+This writes a CSV and PNG under `results/`. These files are analytical
+probability distributions from the ideal Grover amplitude-amplification
+formula; they are **not** simulator measurements. Use the simulator runner
+when shot-sampled results are required.
+
+## Code layout
+
+- `src/grover.py`: phase oracle, diffusion operator, and measured circuit.
+- `src/run_grover.py`: Qiskit Aer execution and CSV export.
+- `src/generate_results.py`: ideal theoretical probability calculations.
+- `tests/`: mathematical operator and input-validation tests.
+- `notebooks/`: walkthrough notebook.
+- `docs/technical_summary.md`: algorithm and validation notes.
+
+## Algorithm
+
+For one marked state among (N=2^n) states, define
+(	heta=arcsin(1/sqrt{N})). After (r) Grover iterations, the ideal
+success probability is
+
+```
+P(success) = sin²((2r + 1) θ)
+```
+
+The oracle applies a phase of -1 only to the marked basis state. The diffusion
+operator is (D=2|s\rangle\langle s|-I), where (|s\rangle) is the uniform
+superposition. The common first-peak iteration estimate is approximately
+(pi\sqrt{N}/4), rounded to an integer.
+
+## Limitations
+
+- The current public API handles a single marked basis state.
+- The implementation targets small circuits and simulator-based learning.
+- Hardware noise, device connectivity, and resource scaling require separate
+  experiments; no hardware performance claims are made here.
