@@ -1,88 +1,95 @@
-"""grover.py
+"""Correct, small-scale implementation of Grover's search algorithm.
 
-Grover search helpers — oracle builder, diffusion operator, and circuit composer.
-This module is Qiskit-compatible. It includes clear docstrings and fallback behaviors when
-multi-controlled gates are not available on a backend.
-
-Functions
-- grover_oracle(n, target): build a phase oracle for |target> on n qubits.
-- diffusion_operator(n): build the inversion-about-average operator.
-- grover_circuit(n, target, iterations): produce a full circuit (measured).
+The oracle marks exactly one computational-basis state. The diffusion operator
+reflects amplitudes about their mean. No mathematically incorrect fallback
+operators are used: unsupported circuit construction fails loudly.
 """
-from typing import List, Dict
+from __future__ import annotations
+
 from qiskit import QuantumCircuit
-import numpy as np
+from qiskit.circuit.library import MCXGate
+
+
+def _validate_problem(n: int, target: int | None = None) -> None:
+    if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+        raise ValueError("n must be a positive integer")
+    if target is not None:
+        if not isinstance(target, int) or isinstance(target, bool):
+            raise ValueError("target must be an integer")
+        if not 0 <= target < (1 << n):
+            raise ValueError(f"target must be in [0, {(1 << n) - 1}]")
+
+
+def optimal_iterations(n: int, marked_states: int = 1) -> int:
+    """Return the nearest integer to the usual first Grover peak.
+
+    This is a useful default, not a guarantee of optimality for every
+    multi-solution problem.
+    """
+    _validate_problem(n)
+    total = 1 << n
+    if not isinstance(marked_states, int) or isinstance(marked_states, bool):
+        raise ValueError("marked_states must be an integer")
+    if not 1 <= marked_states <= total:
+        raise ValueError("marked_states must be between 1 and 2**n")
+    import math
+    theta = math.asin((marked_states / total) ** 0.5)
+    if marked_states == total:
+        return 0
+    return max(0, round(math.pi / (4 * theta) - 0.5))
+
+
+def _append_mcz(qc: QuantumCircuit, n: int) -> None:
+    """Apply a phase flip to |11...1> using an MCX conjugated by H."""
+    target = n - 1
+    if n == 1:
+        qc.z(target)
+        return
+    qc.h(target)
+    qc.append(MCXGate(n - 1), list(range(n)))
+    qc.h(target)
+
 
 def grover_oracle(n: int, target: int) -> QuantumCircuit:
-    """Return an oracle circuit that flips the phase of |target> on n qubits.
-
-    Implementation details:
-    - For each bit where target has 0, apply X to flip it to 1 (so that the target corresponds to all-1s).
-    - Use a multi-controlled Toffoli (mct) to flip the phase of the all-1 state (implemented by H+Z+H or mct-based implementation).
-    - Revert the X gates.
-    - If mct is not available in the running environment, the function falls back to applying Z on the last qubit as a demonstrative placeholder.
-    """
-    qc = QuantumCircuit(n)
-    bits = [(target >> i) & 1 for i in range(n)]
-    # Apply X to those qubits where target bit == 0
-    for i, b in enumerate(bits):
-        if b == 0:
-            qc.x(i)
-    # Try to apply multi-controlled Toffoli (mct) to rotate phase
-    # We place the control on first n-1 qubits and target on the last qubit for phase flip via Z conjugation.
-    try:
-        # Convert multi-controlled X into a phase flip via H on target
-        qc.h(n-1)
-        qc.mct(list(range(n-1)), n-1)  # may require ancillas depending on implementation
-        qc.h(n-1)
-    except Exception:
-        # Fallback: apply Z on last qubit (not a true oracle for all n, but useful for demo/testing environments)
-        qc.z(n-1)
-    # Undo the X gates
-    for i, b in enumerate(bits):
-        if b == 0:
-            qc.x(i)
+    """Build O|x> = -|x> for x == target and |x> otherwise."""
+    _validate_problem(n, target)
+    qc = QuantumCircuit(n, name=f"Oracle({target})")
+    # Map the marked bit string to |11...1>, phase flip, then uncompute.
+    zero_positions = [i for i in range(n) if ((target >> i) & 1) == 0]
+    for qubit in zero_positions:
+        qc.x(qubit)
+    _append_mcz(qc, n)
+    for qubit in reversed(zero_positions):
+        qc.x(qubit)
     return qc
+
 
 def diffusion_operator(n: int) -> QuantumCircuit:
-    """Return the standard Grover diffusion operator on n qubits.
-    Uses H, X, multi-controlled-Z (via mct + H), and then undoes X, H.
-    Falls back to Z on last qubit if mct is unavailable.
-    """
-    qc = QuantumCircuit(n)
-    # H^⊗n
-    for i in range(n):
-        qc.h(i)
-    # X^⊗n
-    for i in range(n):
-        qc.x(i)
-    # multi-controlled Z via H + mct + H on last qubit
-    try:
-        qc.h(n-1)
-        qc.mct(list(range(n-1)), n-1)
-        qc.h(n-1)
-    except Exception:
-        qc.z(n-1)
-    # undo X^⊗n and H^⊗n
-    for i in range(n):
-        qc.x(i)
-    for i in range(n):
-        qc.h(i)
+    """Build D = 2|s><s| - I, up to an irrelevant global phase."""
+    _validate_problem(n)
+    qc = QuantumCircuit(n, name="Diffusion")
+    qc.h(range(n))
+    qc.x(range(n))
+    _append_mcz(qc, n)
+    qc.x(range(n))
+    qc.h(range(n))
     return qc
 
-def grover_circuit(n: int, target: int, iterations: int = 1) -> QuantumCircuit:
-    """Compose the full Grover circuit with measurement.
 
-    The returned circuit has n classical bits (measured from 0..n-1).
-    """
+def grover_circuit(n: int, target: int, iterations: int | None = None) -> QuantumCircuit:
+    """Build a measured Grover circuit for one marked basis state."""
+    _validate_problem(n, target)
+    if iterations is None:
+        iterations = optimal_iterations(n)
+    if not isinstance(iterations, int) or isinstance(iterations, bool) or iterations < 0:
+        raise ValueError("iterations must be a non-negative integer")
+
     qc = QuantumCircuit(n, n)
-    # initial uniform superposition
-    for i in range(n):
-        qc.h(i)
-    # amplitude amplification iterations
+    qc.h(range(n))
+    oracle = grover_oracle(n, target)
+    diffusion = diffusion_operator(n)
     for _ in range(iterations):
-        qc.compose(grover_oracle(n, target), inplace=True)
-        qc.compose(diffusion_operator(n), inplace=True)
-    # measurement
+        qc.compose(oracle, inplace=True)
+        qc.compose(diffusion, inplace=True)
     qc.measure(range(n), range(n))
     return qc
